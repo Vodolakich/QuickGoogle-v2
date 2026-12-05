@@ -99,8 +99,6 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-              <!-- Разрешений не требуется: панель рисуется через TYPE_ACCESSIBILITY_OVERLAY -->
-
               <application
                   android:allowBackup="true"
                   android:icon="@mipmap/ic_launcher"
@@ -167,7 +165,7 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
               <string name="app_name">Quick Google</string>
-              <string name="service_desc">Обнаруживает диагональный свайп из нижних углов экрана и показывает поисковую панель Google. Не читает содержимое экрана и не собирает данные.</string>
+              <string name="service_desc">Поиск и выделение объекта на экране.</string>
           </resources>
           QG_EOF
           mkdir -p "$(dirname 'app/src/main/res/values/colors.xml')"
@@ -278,7 +276,6 @@ jobs:
           import android.graphics.RectF
           import android.view.View
 
-          /** Упрощённая буква «G» в цветах Google, нарисованная кодом (без картинок). */
           class GoogleLogoView(context: Context) : View(context) {
               private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -311,10 +308,6 @@ jobs:
           import android.view.MotionEvent
           import android.view.View
 
-          /**
-           * Невидимая зона в нижнем углу. Распознаёт диагональный свайп к центру экрана.
-           * Работает только пока палец в зоне; в фоне ничего не опрашивает (экономит батарею).
-           */
           class ZoneView(
               ctx: Context,
               private val fromLeft: Boolean,
@@ -328,7 +321,6 @@ jobs:
 
               init {
                   val d = ctx.resources.displayMetrics.density
-                  // чувствительность 0..100 -> порог 120dp..30dp
                   thr = (120f - Prefs.int(ctx, Prefs.SENS) * 0.9f) * d
                   if (Prefs.hint(ctx)) setBackgroundColor(0x33448AFF)
               }
@@ -466,8 +458,6 @@ jobs:
 
               private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-              // ---------- зоны жеста ----------
-
               private fun removeZones() {
                   leftZone?.let { try { wm.removeView(it) } catch (_: Exception) {} }
                   rightZone?.let { try { wm.removeView(it) } catch (_: Exception) {} }
@@ -504,8 +494,6 @@ jobs:
                       null
                   }
               }
-
-              // ---------- запуск: снимок экрана -> выделение + панель ----------
 
               fun showPanel() = startCapture()
 
@@ -616,8 +604,6 @@ jobs:
                   hintView?.visibility = View.GONE
               }
 
-              // ---------- нижняя панель ----------
-
               private fun icon(res: Int, tint: Int, click: () -> Unit): ImageView =
                   ImageView(this).apply {
                       setImageResource(res)
@@ -660,7 +646,6 @@ jobs:
                       }
                   }
                   if (!hasShot) {
-                      // без снимка тап вне панели ловим через ACTION_OUTSIDE
                       root.setOnTouchListener { _, ev ->
                           if (ev.action == MotionEvent.ACTION_OUTSIDE) {
                               closePanel()
@@ -682,7 +667,6 @@ jobs:
                       isClickable = true
                   }
 
-                  // подсказка
                   val hint = TextView(this).apply {
                       text = "Обведите объект на экране пальцем"
                       textSize = 13f
@@ -693,7 +677,6 @@ jobs:
                   }
                   hintView = hint
 
-                  // выбранный фрагмент + действия
                   val thumb = ImageView(this).apply {
                       scaleType = ImageView.ScaleType.CENTER_CROP
                       outlineProvider = object : ViewOutlineProvider() {
@@ -717,7 +700,6 @@ jobs:
                       LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
                   cropRow = row
 
-                  // строка ввода
                   val bar = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
                       gravity = Gravity.CENTER_VERTICAL
@@ -781,7 +763,6 @@ jobs:
                   }
                   panelRoot = root
 
-                  // анимация появления снизу
                   card.alpha = 0f
                   card.translationY = dp(56).toFloat()
                   card.animate().alpha(1f).translationY(0f)
@@ -823,8 +804,6 @@ jobs:
                   }
               }
 
-              // ---------- действия ----------
-
               private fun startVoice() {
                   closePanel()
                   startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -842,4 +821,453 @@ jobs:
 
               private fun openUrl(url: String) {
                   try {
-                      startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                      startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                  } catch (_: ActivityNotFoundException) {
+                      Toast.makeText(this, "Не найден браузер", Toast.LENGTH_LONG).show()
+                  }
+              }
+
+              private fun saveCrop(): Uri? {
+                  val b = cropBmp ?: return null
+                  if (Build.VERSION.SDK_INT < 29) return null
+                  return try {
+                      val cv = ContentValues().apply {
+                          put(MediaStore.MediaColumns.DISPLAY_NAME, "QuickGoogle_" + System.currentTimeMillis() + ".png")
+                          put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                          put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/QuickGoogle")
+                      }
+                      val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv)
+                      if (uri != null) {
+                          contentResolver.openOutputStream(uri)?.use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                      }
+                      uri
+                  } catch (_: Exception) {
+                      null
+                  }
+              }
+
+              private fun searchImage(viaBrowser: Boolean) {
+                  val uri = saveCrop()
+                  if (uri == null) {
+                      Toast.makeText(this, "Не удалось сохранить фрагмент", Toast.LENGTH_LONG).show()
+                      return
+                  }
+                  closePanel()
+                  if (viaBrowser) {
+                      Toast.makeText(
+                          this,
+                          "Фрагмент сохранён в галерее (Pictures/QuickGoogle). Нажмите значок камеры и выберите его.",
+                          Toast.LENGTH_LONG
+                      ).show()
+                      openUrl("https://www.google.com/imghp")
+                      return
+                  }
+                  val send = Intent(Intent.ACTION_SEND).apply {
+                      type = "image/png"
+                      putExtra(Intent.EXTRA_STREAM, uri)
+                      clipData = ClipData.newRawUri("", uri)
+                      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                  }
+                  try {
+                      startActivity(Intent(send).setPackage("com.google.android.googlequicksearchbox"))
+                  } catch (_: Exception) {
+                      try {
+                          startActivity(
+                              Intent.createChooser(send, "Искать по картинке")
+                                  .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                          )
+                      } catch (_: Exception) {
+                          Toast.makeText(this, "Нет приложения для поиска по картинке", Toast.LENGTH_LONG).show()
+                      }
+                  }
+              }
+          }
+          QG_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/quickgoogle/VoiceActivity.kt')"
+          cat > 'app/src/main/java/com/quickgoogle/VoiceActivity.kt' <<'QG_EOF'
+          package com.quickgoogle
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.os.Bundle
+          import android.speech.RecognizerIntent
+          import android.widget.Toast
+
+          class VoiceActivity : Activity() {
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                      .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                      .putExtra(RecognizerIntent.EXTRA_PROMPT, "Говорите")
+                  try {
+                      @Suppress("DEPRECATION")
+                      startActivityForResult(i, 1)
+                  } catch (_: Exception) {
+                      Toast.makeText(
+                          this,
+                          "На телефоне нет службы распознавания речи. Используйте значок микрофона на клавиатуре.",
+                          Toast.LENGTH_LONG
+                      ).show()
+                      finish()
+                  }
+              }
+
+              @Suppress("DEPRECATION")
+              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+                  super.onActivityResult(requestCode, resultCode, data)
+                  if (resultCode == RESULT_OK) {
+                      val t = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+                      if (!t.isNullOrBlank()) GestureService.instance?.search(t)
+                  }
+                  finish()
+              }
+          }
+          QG_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/quickgoogle/QuickTileService.kt')"
+          cat > 'app/src/main/java/com/quickgoogle/QuickTileService.kt' <<'QG_EOF'
+          package com.quickgoogle
+
+          import android.app.PendingIntent
+          import android.content.Intent
+          import android.os.Build
+          import android.service.quicksettings.Tile
+          import android.service.quicksettings.TileService
+
+          class QuickTileService : TileService() {
+
+              override fun onStartListening() {
+                  qsTile?.apply {
+                      state = if (GestureService.instance != null) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+                      updateTile()
+                  }
+              }
+
+              @Suppress("DEPRECATION")
+              override fun onClick() {
+                  val s = GestureService.instance
+                  if (s != null) {
+                      s.showPanelFromShade()
+                  } else {
+                      val i = Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      if (Build.VERSION.SDK_INT >= 34) {
+                          startActivityAndCollapse(
+                              PendingIntent.getActivity(this, 0, i, PendingIntent.FLAG_IMMUTABLE)
+                          )
+                      } else {
+                          startActivityAndCollapse(i)
+                      }
+                  }
+              }
+          }
+          QG_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/quickgoogle/SettingsActivity.kt')"
+          cat > 'app/src/main/java/com/quickgoogle/SettingsActivity.kt' <<'QG_EOF'
+          package com.quickgoogle
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.graphics.Typeface
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.view.View
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.RadioButton
+          import android.widget.RadioGroup
+          import android.widget.ScrollView
+          import android.widget.SeekBar
+          import android.widget.Switch
+          import android.widget.TextView
+          import android.widget.Toast
+
+          class SettingsActivity : Activity() {
+
+              private lateinit var status: TextView
+
+              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+              private fun tv(t: String, size: Float, bold: Boolean = false, color: Int = 0xFF202124.toInt()) =
+                  TextView(this).apply {
+                      text = t
+                      textSize = size
+                      setTextColor(color)
+                      if (bold) setTypeface(null, Typeface.BOLD)
+                      setPadding(0, dp(8), 0, dp(4))
+                  }
+
+              private fun slider(parent: LinearLayout, title: String, key: String, min: Int, max: Int, unit: String) {
+                  val sp = Prefs.sp(this)
+                  val cur = Prefs.int(this, key)
+                  val label = tv("$title: $cur$unit", 15f)
+                  val sb = SeekBar(this)
+                  sb.max = max - min
+                  sb.progress = cur - min
+                  sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                      override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                          label.text = "$title: ${p + min}$unit"
+                      }
+                      override fun onStartTrackingTouch(s: SeekBar?) {}
+                      override fun onStopTrackingTouch(s: SeekBar?) {
+                          sp.edit().putInt(key, (s?.progress ?: 0) + min).apply()
+                      }
+                  })
+                  parent.addView(label)
+                  parent.addView(sb)
+              }
+
+              private fun button(parent: LinearLayout, t: String, click: () -> Unit) {
+                  parent.addView(Button(this).apply {
+                      text = t
+                      isAllCaps = false
+                      setOnClickListener { click() }
+                  })
+              }
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val sp = Prefs.sp(this)
+                  val col = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(20), dp(28), dp(20), dp(40))
+                  }
+
+                  col.addView(tv("Quick Google", 26f, true))
+                  status = tv("", 15f)
+                  col.addView(status)
+
+                  button(col, "Включить службу (Специальные возможности)") {
+                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                  }
+                  button(col, "Показать панель и обвести объект (тест)") {
+                      val s = GestureService.instance
+                      if (s != null) s.showPanel()
+                      else Toast.makeText(this, "Сначала включите службу", Toast.LENGTH_LONG).show()
+                  }
+
+                  col.addView(tv("Жест", 18f, true))
+                  val enabled = Switch(this).apply {
+                      text = "Жесты включены"
+                      isChecked = Prefs.enabled(this@SettingsActivity)
+                      setOnCheckedChangeListener { _, c -> sp.edit().putBoolean(Prefs.ENABLED, c).apply() }
+                  }
+                  col.addView(enabled)
+                  val hint = Switch(this).apply {
+                      text = "Подсветить зоны жеста (для настройки)"
+                      isChecked = Prefs.hint(this@SettingsActivity)
+                      setOnCheckedChangeListener { _, c -> sp.edit().putBoolean(Prefs.HINT, c).apply() }
+                  }
+                  col.addView(hint)
+                  slider(col, "Чувствительность", Prefs.SENS, 0, 100, "%")
+                  slider(col, "Размер зоны в углу", Prefs.ZONE, 40, 160, " dp")
+                  slider(col, "Высота зоны над краем", Prefs.LIFT, 0, 120, " dp")
+
+                  col.addView(tv("Панель", 18f, true))
+                  slider(col, "Прозрачность (непрозрачность)", Prefs.OPACITY, 40, 100, "%")
+                  slider(col, "Ширина панели", Prefs.WIDTH, 60, 100, "%")
+                  val rg = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+                  val cur = Prefs.int(this, Prefs.THEME)
+                  listOf("Авто", "Светлая", "Тёмная").forEachIndexed { i, t ->
+                      rg.addView(RadioButton(this).apply {
+                          text = t
+                          id = 100 + i
+                          isChecked = i == cur
+                      })
+                  }
+                  rg.setOnCheckedChangeListener { _, id -> sp.edit().putInt(Prefs.THEME, id - 100).apply() }
+                  col.addView(rg)
+
+                  col.addView(tv("Если жест не срабатывает", 18f, true))
+                  col.addView(
+                      tv(
+                          "• Выбор объекта обводкой работает на Android 11 и новее (нужен снимок экрана). Если снимок недоступен, откроется только текстовый поиск.\n" +
+                              "• Нижний край перехватывает системная навигация. Увеличьте «Высоту зоны над краем» " +
+                              "или переключитесь на кнопочную навигацию (Настройки → Система → Системная навигация).\n" +
+                              "• Альтернативы: плитка «Quick Google» в шторке быстрых настроек, кнопка специальных " +
+                              "возможностей (при кнопочной навигации) и кнопка «Показать панель» выше.\n" +
+                              "• Если служба не включается (серая): Настройки → Приложения → Quick Google → ⋮ → " +
+                              "«Разрешить ограниченные настройки», затем снова включите службу.\n" +
+                              "• Чтобы EMUI не выгружал службу: Настройки → Батарея → Запуск приложений → " +
+                              "Quick Google → «Управлять вручную» → включить все три переключателя.",
+                          14f, false, 0xFF5F6368.toInt()
+                      )
+                  )
+                  button(col, "Открыть настройки батареи") {
+                      try {
+                          startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                      } catch (_: Exception) {
+                          startActivity(Intent(Settings.ACTION_SETTINGS))
+                      }
+                  }
+
+                  setContentView(ScrollView(this).apply { addView(col) })
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  status.text = if (GestureService.instance != null)
+                      "✅ Служба активна. Проведите пальцем из нижнего угла к центру, затем обведите объект на экране."
+                  else
+                      "⚠️ Служба выключена. Нажмите кнопку ниже и включите Quick Google."
+              }
+          }
+          QG_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/quickgoogle/SelectionView.kt')"
+          cat > 'app/src/main/java/com/quickgoogle/SelectionView.kt' <<'QG_EOF'
+          package com.quickgoogle
+
+          import android.content.Context
+          import android.graphics.Bitmap
+          import android.graphics.Canvas
+          import android.graphics.LinearGradient
+          import android.graphics.Paint
+          import android.graphics.Path
+          import android.graphics.RectF
+          import android.graphics.Shader
+          import android.view.MotionEvent
+          import android.view.View
+
+          class SelectionView(
+              ctx: Context,
+              private val bmp: Bitmap,
+              private val onCropped: (Bitmap) -> Unit,
+              private val onStart: () -> Unit,
+              private val onTap: () -> Unit
+          ) : View(ctx) {
+
+              private val d = ctx.resources.displayMetrics.density
+              private val dst = RectF()
+              private val path = Path()
+              private val clip = Path()
+              private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  style = Paint.Style.STROKE
+                  strokeWidth = 5f * d
+                  strokeCap = Paint.Cap.ROUND
+                  strokeJoin = Paint.Join.ROUND
+              }
+              private val rectPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                  style = Paint.Style.STROKE
+                  strokeWidth = 3f * d
+                  color = 0xFFFFFFFF.toInt()
+              }
+              private var minX = 0f
+              private var minY = 0f
+              private var maxX = 0f
+              private var maxY = 0f
+              private var sel: RectF? = null
+              private var drawing = false
+
+              override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+                  strokePaint.shader = LinearGradient(
+                      0f, 0f, w.toFloat(), h.toFloat(),
+                      intArrayOf(0xFF4285F4.toInt(), 0xFFEA4335.toInt(), 0xFFFBBC05.toInt(), 0xFF34A853.toInt()),
+                      null, Shader.TileMode.CLAMP
+                  )
+              }
+
+              override fun onDraw(c: Canvas) {
+                  dst.set(0f, 0f, width.toFloat(), height.toFloat())
+                  c.drawBitmap(bmp, null, dst, null)
+                  c.drawColor(0x99000000.toInt())
+                  val s = sel
+                  if (s != null) {
+                      clip.reset()
+                      clip.addRoundRect(s, 16f * d, 16f * d, Path.Direction.CW)
+                      c.save()
+                      c.clipPath(clip)
+                      c.drawBitmap(bmp, null, dst, null)
+                      c.restore()
+                      c.drawRoundRect(s, 16f * d, 16f * d, rectPaint)
+                  }
+                  if (drawing) c.drawPath(path, strokePaint)
+              }
+
+              private fun track(x: Float, y: Float) {
+                  if (x < minX) minX = x
+                  if (x > maxX) maxX = x
+                  if (y < minY) minY = y
+                  if (y > maxY) maxY = y
+              }
+
+              override fun onTouchEvent(e: MotionEvent): Boolean {
+                  when (e.actionMasked) {
+                      MotionEvent.ACTION_DOWN -> {
+                          path.reset()
+                          path.moveTo(e.x, e.y)
+                          minX = e.x; maxX = e.x; minY = e.y; maxY = e.y
+                          sel = null
+                          drawing = true
+                          onStart()
+                          invalidate()
+                      }
+                      MotionEvent.ACTION_MOVE -> if (drawing) {
+                          path.lineTo(e.x, e.y)
+                          track(e.x, e.y)
+                          invalidate()
+                      }
+                      MotionEvent.ACTION_UP -> if (drawing) {
+                          drawing = false
+                          path.reset()
+                          val w = maxX - minX
+                          val h = maxY - minY
+                          if (w < 24f * d && h < 24f * d) {
+                              invalidate()
+                              onTap()
+                          } else {
+                              finish()
+                          }
+                      }
+                      MotionEvent.ACTION_CANCEL -> {
+                          drawing = false
+                          path.reset()
+                          invalidate()
+                      }
+                  }
+                  return true
+              }
+
+              private fun finish() {
+                  val pad = 10f * d
+                  val r = RectF(
+                      maxOf(0f, minX - pad), maxOf(0f, minY - pad),
+                      minOf(width.toFloat(), maxX + pad), minOf(height.toFloat(), maxY + pad)
+                  )
+                  sel = r
+                  invalidate()
+                  val sx = bmp.width.toFloat() / width
+                  val sy = bmp.height.toFloat() / height
+                  val x = (r.left * sx).toInt().coerceIn(0, bmp.width - 1)
+                  val y = (r.top * sy).toInt().coerceIn(0, bmp.height - 1)
+                  val w = (r.width() * sx).toInt().coerceIn(1, bmp.width - x)
+                  val h = (r.height() * sy).toInt().coerceIn(1, bmp.height - y)
+                  try {
+                      onCropped(Bitmap.createBitmap(bmp, x, y, w, h))
+                  } catch (_: Exception) {
+                  }
+              }
+          }
+          QG_EOF
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Build APK
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Check APK
+        run: |
+          ls -l app/build/outputs/apk/release/
+          cp app/build/outputs/apk/release/app-release.apk QuickGoogle.apk
+          test -s QuickGoogle.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuickGoogle-apk
+          path: QuickGoogle.apk
+
+      - name: Publish release (direct download link)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Quick Google v${{ github.run_number }}
+          files: QuickGoogle.apk
