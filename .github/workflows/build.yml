@@ -98,6 +98,9 @@ jobs:
           cat > 'app/src/main/AndroidManifest.xml' <<'QG_EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <!-- Разрешений не требуется: панель рисуется через TYPE_ACCESSIBILITY_OVERLAY -->
+
               <application
                   android:allowBackup="true"
                   android:icon="@mipmap/ic_launcher"
@@ -164,7 +167,7 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
               <string name="app_name">Quick Google</string>
-              <string name="service_desc">Поиск и выделение объекта на экране.</string>
+              <string name="service_desc">Обнаруживает диагональный свайп из нижних углов экрана и показывает поисковую панель Google. Не читает содержимое экрана и не собирает данные.</string>
           </resources>
           QG_EOF
           mkdir -p "$(dirname 'app/src/main/res/values/colors.xml')"
@@ -275,6 +278,7 @@ jobs:
           import android.graphics.RectF
           import android.view.View
 
+          /** Упрощённая буква «G» в цветах Google, нарисованная кодом (без картинок). */
           class GoogleLogoView(context: Context) : View(context) {
               private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -307,6 +311,10 @@ jobs:
           import android.view.MotionEvent
           import android.view.View
 
+          /**
+           * Невидимая зона в нижнем углу. Распознаёт диагональный свайп к центру экрана.
+           * Работает только пока палец в зоне; в фоне ничего не опрашивает (экономит батарею).
+           */
           class ZoneView(
               ctx: Context,
               private val fromLeft: Boolean,
@@ -320,6 +328,7 @@ jobs:
 
               init {
                   val d = ctx.resources.displayMetrics.density
+                  // чувствительность 0..100 -> порог 120dp..30dp
                   thr = (120f - Prefs.int(ctx, Prefs.SENS) * 0.9f) * d
                   if (Prefs.hint(ctx)) setBackgroundColor(0x33448AFF)
               }
@@ -457,6 +466,8 @@ jobs:
 
               private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
+              // ---------- зоны жеста ----------
+
               private fun removeZones() {
                   leftZone?.let { try { wm.removeView(it) } catch (_: Exception) {} }
                   rightZone?.let { try { wm.removeView(it) } catch (_: Exception) {} }
@@ -493,6 +504,8 @@ jobs:
                       null
                   }
               }
+
+              // ---------- запуск: снимок экрана -> выделение + панель ----------
 
               fun showPanel() = startCapture()
 
@@ -603,6 +616,8 @@ jobs:
                   hintView?.visibility = View.GONE
               }
 
+              // ---------- нижняя панель ----------
+
               private fun icon(res: Int, tint: Int, click: () -> Unit): ImageView =
                   ImageView(this).apply {
                       setImageResource(res)
@@ -645,6 +660,7 @@ jobs:
                       }
                   }
                   if (!hasShot) {
+                      // без снимка тап вне панели ловим через ACTION_OUTSIDE
                       root.setOnTouchListener { _, ev ->
                           if (ev.action == MotionEvent.ACTION_OUTSIDE) {
                               closePanel()
@@ -666,6 +682,7 @@ jobs:
                       isClickable = true
                   }
 
+                  // подсказка
                   val hint = TextView(this).apply {
                       text = "Обведите объект на экране пальцем"
                       textSize = 13f
@@ -676,6 +693,7 @@ jobs:
                   }
                   hintView = hint
 
+                  // выбранный фрагмент + действия
                   val thumb = ImageView(this).apply {
                       scaleType = ImageView.ScaleType.CENTER_CROP
                       outlineProvider = object : ViewOutlineProvider() {
@@ -699,6 +717,7 @@ jobs:
                       LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
                   cropRow = row
 
+                  // строка ввода
                   val bar = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
                       gravity = Gravity.CENTER_VERTICAL
@@ -762,6 +781,7 @@ jobs:
                   }
                   panelRoot = root
 
+                  // анимация появления снизу
                   card.alpha = 0f
                   card.translationY = dp(56).toFloat()
                   card.animate().alpha(1f).translationY(0f)
@@ -803,6 +823,8 @@ jobs:
                   }
               }
 
+              // ---------- действия ----------
+
               private fun startVoice() {
                   closePanel()
                   startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -826,6 +848,7 @@ jobs:
                   }
               }
 
+              /** Сохраняет вырезанный фрагмент в Pictures/QuickGoogle и возвращает content://-адрес. */
               private fun saveCrop(): Uri? {
                   val b = cropBmp ?: return null
                   if (Build.VERSION.SDK_INT < 29) return null
@@ -868,6 +891,7 @@ jobs:
                       addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                   }
                   try {
+                      // если установлено приложение Google — отправляем сразу в него (Lens)
                       startActivity(Intent(send).setPackage("com.google.android.googlequicksearchbox"))
                   } catch (_: Exception) {
                       try {
@@ -892,6 +916,7 @@ jobs:
           import android.speech.RecognizerIntent
           import android.widget.Toast
 
+          /** Прозрачная активность для системного голосового ввода. */
           class VoiceActivity : Activity() {
 
               override fun onCreate(savedInstanceState: Bundle?) {
@@ -933,6 +958,7 @@ jobs:
           import android.service.quicksettings.Tile
           import android.service.quicksettings.TileService
 
+          /** Альтернативный способ активации: плитка в шторке быстрых настроек. */
           class QuickTileService : TileService() {
 
               override fun onStartListening() {
@@ -1126,6 +1152,10 @@ jobs:
           import android.view.MotionEvent
           import android.view.View
 
+          /**
+           * Показывает замороженный снимок экрана. Пользователь обводит объект пальцем,
+           * по границам обводки вырезается фрагмент.
+           */
           class SelectionView(
               ctx: Context,
               private val bmp: Bitmap,
