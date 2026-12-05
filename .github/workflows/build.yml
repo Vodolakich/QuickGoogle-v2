@@ -1,0 +1,845 @@
+name: Build Quick Google APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Generate project files
+        run: |
+          mkdir -p "$(dirname 'settings.gradle.kts')"
+          cat > 'settings.gradle.kts' <<'QG_EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "QuickGoogle"
+          include(":app")
+          QG_EOF
+          mkdir -p "$(dirname 'build.gradle.kts')"
+          cat > 'build.gradle.kts' <<'QG_EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          QG_EOF
+          mkdir -p "$(dirname 'gradle.properties')"
+          cat > 'gradle.properties' <<'QG_EOF'
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          android.nonTransitiveRClass=true
+          kotlin.code.style=official
+          QG_EOF
+          mkdir -p "$(dirname 'app/build.gradle.kts')"
+          cat > 'app/build.gradle.kts' <<'QG_EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.quickgoogle"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.quickgoogle"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                      signingConfig = signingConfigs.getByName("debug")
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+              lint {
+                  checkReleaseBuilds = false
+                  abortOnError = false
+              }
+          }
+          QG_EOF
+          mkdir -p "$(dirname 'app/src/main/AndroidManifest.xml')"
+          cat > 'app/src/main/AndroidManifest.xml' <<'QG_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <!-- Разрешений не требуется: панель рисуется через TYPE_ACCESSIBILITY_OVERLAY -->
+
+              <application
+                  android:allowBackup="true"
+                  android:icon="@mipmap/ic_launcher"
+                  android:label="@string/app_name"
+                  android:supportsRtl="true"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+                  <activity
+                      android:name=".SettingsActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <activity
+                      android:name=".VoiceActivity"
+                      android:excludeFromRecents="true"
+                      android:exported="false"
+                      android:taskAffinity=""
+                      android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+                  <service
+                      android:name=".GestureService"
+                      android:exported="true"
+                      android:label="@string/app_name"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_config" />
+                  </service>
+
+                  <service
+                      android:name=".QuickTileService"
+                      android:exported="true"
+                      android:icon="@drawable/ic_search"
+                      android:label="@string/app_name"
+                      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+                      <intent-filter>
+                          <action android:name="android.service.quicksettings.action.QS_TILE" />
+                      </intent-filter>
+                  </service>
+              </application>
+          </manifest>
+          QG_EOF
+          mkdir -p "$(dirname 'app/src/main/res/xml/accessibility_config.xml')"
+          cat > 'app/src/main/res/xml/accessibility_config.xml' <<'QG_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagRequestAccessibilityButton"
+              android:canRetrieveWindowContent="false"
+              android:canTakeScreenshot="true"
+              android:description="@string/service_desc"
+              android:notificationTimeout="100"
+              android:settingsActivity="com.quickgoogle.SettingsActivity" />
+          QG_EOF
+          mkdir -p "$(dirname 'app/src/main/res/values/strings.xml')"
+          cat > 'app/src/main/res/values/strings.xml' <<'QG_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">Quick Google</string>
+              <string name="service_desc">Обнаруживает диагональный свайп из нижних углов экрана и показывает поисковую панель Google. Не читает содержимое экрана и не собирает данные.</string>
+          </resources>
+          QG_EOF
+          mkdir -p "$(dirname 'app/src/main/res/values/colors.xml')"
+          cat > 'app/src/main/res/values/colors.xml' <<'QG_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_bg">#4285F4</color>
+          </resources>
+          QG_EOF
+          mkdir -p "$(dirname 'app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml')"
+          cat > 'app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml' <<'QG_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_bg" />
+              <foreground android:drawable="@drawable/ic_launcher_fg" />
+          </adaptive-icon>
+          QG_EOF
+          mkdir -p "$(dirname 'app/src/main/res/drawable/ic_launcher_fg.xml')"
+          cat > 'app/src/main/res/drawable/ic_launcher_fg.xml' <<'QG_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#00000000"
+                  android:pathData="M48,48m-15,0a15,15 0 1,1 30,0a15,15 0 1,1 -30,0"
+                  android:strokeColor="#FFFFFF"
+                  android:strokeWidth="5" />
+              <path
+                  android:fillColor="#00000000"
+                  android:pathData="M59,59L74,74"
+                  android:strokeColor="#FFFFFF"
+                  android:strokeLineCap="round"
+                  android:strokeWidth="6" />
+          </vector>
+          QG_EOF
+          mkdir -p "$(dirname 'app/src/main/res/drawable/ic_search.xml')"
+          cat > 'app/src/main/res/drawable/ic_search.xml' <<'QG_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FF000000"
+                  android:pathData="M15.5,14h-0.79l-0.28,-0.27C15.41,12.59 16,11.11 16,9.5 16,5.91 13.09,3 9.5,3S3,5.91 3,9.5 5.91,16 9.5,16c1.61,0 3.09,-0.59 4.23,-1.57l0.27,0.28v0.79l5,4.99L20.49,19l-4.99,-5zM9.5,14C7.01,14 5,11.99 5,9.5S7.01,5 9.5,5 14,7.01 14,9.5 11.99,14 9.5,14z" />
+          </vector>
+          QG_EOF
+          mkdir -p "$(dirname 'app/src/main/res/drawable/ic_mic.xml')"
+          cat > 'app/src/main/res/drawable/ic_mic.xml' <<'QG_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp"
+              android:height="24dp"
+              android:viewportWidth="24"
+              android:viewportHeight="24">
+              <path
+                  android:fillColor="#FF000000"
+                  android:pathData="M12,14c1.66,0 3,-1.34 3,-3L15,5c0,-1.66 -1.34,-3 -3,-3S9,3.34 9,5v6c0,1.66 1.34,3 3,3zM17.3,11c0,3 -2.54,5.1 -5.3,5.1S6.7,14 6.7,11L5,11c0,3.41 2.72,6.23 6,6.72L11,21h2v-3.28c3.28,-0.48 6,-3.3 6,-6.72h-1.7z" />
+          </vector>
+          QG_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/quickgoogle/Prefs.kt')"
+          cat > 'app/src/main/java/com/quickgoogle/Prefs.kt' <<'QG_EOF'
+          package com.quickgoogle
+
+          import android.content.Context
+          import android.content.SharedPreferences
+
+          object Prefs {
+              const val ENABLED = "enabled"
+              const val HINT = "hint"
+              const val SENS = "sens"
+              const val OPACITY = "opacity"
+              const val WIDTH = "width"
+              const val ZONE = "zone"
+              const val LIFT = "lift"
+              const val THEME = "theme"
+
+              fun sp(c: Context): SharedPreferences =
+                  c.applicationContext.getSharedPreferences("qg", Context.MODE_PRIVATE)
+
+              fun int(c: Context, key: String): Int {
+                  val def = when (key) {
+                      SENS -> 60
+                      OPACITY -> 96
+                      WIDTH -> 92
+                      ZONE -> 72
+                      LIFT -> 24
+                      else -> 0
+                  }
+                  return sp(c).getInt(key, def)
+              }
+
+              fun enabled(c: Context): Boolean = sp(c).getBoolean(ENABLED, true)
+              fun hint(c: Context): Boolean = sp(c).getBoolean(HINT, false)
+          }
+          QG_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/quickgoogle/GoogleLogoView.kt')"
+          cat > 'app/src/main/java/com/quickgoogle/GoogleLogoView.kt' <<'QG_EOF'
+          package com.quickgoogle
+
+          import android.content.Context
+          import android.graphics.Canvas
+          import android.graphics.Paint
+          import android.graphics.RectF
+          import android.view.View
+
+          /** Упрощённая буква «G» в цветах Google, нарисованная кодом (без картинок). */
+          class GoogleLogoView(context: Context) : View(context) {
+              private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+              override fun onDraw(c: Canvas) {
+                  val s = minOf(width, height).toFloat()
+                  if (s <= 0f) return
+                  val w = s * 0.2f
+                  val left = (width - s) / 2f + w / 2f
+                  val top = (height - s) / 2f + w / 2f
+                  val r = RectF(left, top, left + s - w, top + s - w)
+                  p.style = Paint.Style.STROKE
+                  p.strokeWidth = w
+                  p.color = 0xFFEA4335.toInt(); c.drawArc(r, 205f, 120f, false, p)
+                  p.color = 0xFFFBBC05.toInt(); c.drawArc(r, 135f, 70f, false, p)
+                  p.color = 0xFF34A853.toInt(); c.drawArc(r, 45f, 90f, false, p)
+                  p.color = 0xFF4285F4.toInt(); c.drawArc(r, 0f, 45f, false, p)
+                  p.style = Paint.Style.FILL
+                  val cx = r.centerX()
+                  val cy = r.centerY()
+                  c.drawRect(cx, cy - w / 2f, r.right + w / 2f, cy + w / 2f, p)
+              }
+          }
+          QG_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/quickgoogle/ZoneView.kt')"
+          cat > 'app/src/main/java/com/quickgoogle/ZoneView.kt' <<'QG_EOF'
+          package com.quickgoogle
+
+          import android.content.Context
+          import android.view.HapticFeedbackConstants
+          import android.view.MotionEvent
+          import android.view.View
+
+          /**
+           * Невидимая зона в нижнем углу. Распознаёт диагональный свайп к центру экрана.
+           * Работает только пока палец в зоне; в фоне ничего не опрашивает (экономит батарею).
+           */
+          class ZoneView(
+              ctx: Context,
+              private val fromLeft: Boolean,
+              private val onGesture: () -> Unit
+          ) : View(ctx) {
+
+              private var x0 = 0f
+              private var y0 = 0f
+              private var done = false
+              private val thr: Float
+
+              init {
+                  val d = ctx.resources.displayMetrics.density
+                  // чувствительность 0..100 -> порог 120dp..30dp
+                  thr = (120f - Prefs.int(ctx, Prefs.SENS) * 0.9f) * d
+                  if (Prefs.hint(ctx)) setBackgroundColor(0x33448AFF)
+              }
+
+              override fun onTouchEvent(e: MotionEvent): Boolean {
+                  when (e.actionMasked) {
+                      MotionEvent.ACTION_DOWN -> {
+                          x0 = e.rawX
+                          y0 = e.rawY
+                          done = false
+                      }
+                      MotionEvent.ACTION_MOVE -> if (!done) {
+                          val dx = if (fromLeft) e.rawX - x0 else x0 - e.rawX
+                          val dy = y0 - e.rawY
+                          if (dx > thr && dy > thr) {
+                              val ratio = dy / dx
+                              if (ratio in 0.4f..2.5f) {
+                                  done = true
+                                  performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                  onGesture()
+                              }
+                          }
+                      }
+                  }
+                  return true
+              }
+          }
+          QG_EOF
+          mkdir -p "$(dirname 'app/src/main/java/com/quickgoogle/GestureService.kt')"
+          cat > 'app/src/main/java/com/quickgoogle/GestureService.kt' <<'QG_EOF'
+          package com.quickgoogle
+
+          import android.accessibilityservice.AccessibilityButtonController
+          import android.accessibilityservice.AccessibilityService
+          import android.content.ActivityNotFoundException
+          import android.content.ClipData
+          import android.content.ContentValues
+          import android.content.Intent
+          import android.content.SharedPreferences
+          import android.content.res.Configuration
+          import android.graphics.Bitmap
+          import android.graphics.Outline
+          import android.graphics.PixelFormat
+          import android.graphics.drawable.GradientDrawable
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Handler
+          import android.os.Looper
+          import android.provider.MediaStore
+          import android.text.InputType
+          import android.view.Display
+          import android.view.Gravity
+          import android.view.KeyEvent
+          import android.view.MotionEvent
+          import android.view.View
+          import android.view.ViewOutlineProvider
+          import android.view.WindowManager
+          import android.view.accessibility.AccessibilityEvent
+          import android.view.animation.DecelerateInterpolator
+          import android.view.inputmethod.EditorInfo
+          import android.view.inputmethod.InputMethodManager
+          import android.widget.EditText
+          import android.widget.FrameLayout
+          import android.widget.ImageView
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import android.widget.Toast
+
+          class GestureService : AccessibilityService() {
+
+              companion object {
+                  @Volatile
+                  var instance: GestureService? = null
+              }
+
+              private lateinit var wm: WindowManager
+              private val handler = Handler(Looper.getMainLooper())
+
+              private var leftZone: View? = null
+              private var rightZone: View? = null
+
+              private var capturing = false
+              private var panelRoot: FrameLayout? = null
+              private var panelCard: View? = null
+              private var selView: SelectionView? = null
+              private var hintView: View? = null
+              private var cropRow: View? = null
+              private var thumbView: ImageView? = null
+              private var cropBmp: Bitmap? = null
+
+              private val prefListener =
+                  SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> refreshZones() }
+
+              override fun onServiceConnected() {
+                  super.onServiceConnected()
+                  instance = this
+                  wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                  Prefs.sp(this).registerOnSharedPreferenceChangeListener(prefListener)
+                  refreshZones()
+                  try {
+                      accessibilityButtonController.registerAccessibilityButtonCallback(
+                          object : AccessibilityButtonController.AccessibilityButtonCallback() {
+                              override fun onClicked(controller: AccessibilityButtonController) {
+                                  startCapture()
+                              }
+                          }
+                      )
+                  } catch (_: Exception) {
+                  }
+              }
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+              override fun onInterrupt() {}
+
+              override fun onUnbind(intent: Intent?): Boolean {
+                  cleanup()
+                  return super.onUnbind(intent)
+              }
+
+              override fun onDestroy() {
+                  cleanup()
+                  super.onDestroy()
+              }
+
+              private fun cleanup() {
+                  if (!::wm.isInitialized) return
+                  Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(prefListener)
+                  removeZones()
+                  panelRoot?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+                  selView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+                  panelRoot = null
+                  selView = null
+                  instance = null
+              }
+
+              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+              // ---------- зоны жеста ----------
+
+              private fun removeZones() {
+                  leftZone?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+                  rightZone?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+                  leftZone = null
+                  rightZone = null
+              }
+
+              private fun refreshZones() {
+                  if (!::wm.isInitialized) return
+                  removeZones()
+                  if (!Prefs.enabled(this)) return
+                  val size = dp(Prefs.int(this, Prefs.ZONE))
+                  val lift = dp(Prefs.int(this, Prefs.LIFT))
+                  leftZone = addZone(true, size, lift)
+                  rightZone = addZone(false, size, lift)
+              }
+
+              private fun addZone(fromLeft: Boolean, size: Int, lift: Int): View? {
+                  val v = ZoneView(this, fromLeft) { startCapture() }
+                  val lp = WindowManager.LayoutParams(
+                      size, size,
+                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                          WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  lp.gravity = Gravity.BOTTOM or (if (fromLeft) Gravity.START else Gravity.END)
+                  lp.y = lift
+                  return try {
+                      wm.addView(v, lp)
+                      v
+                  } catch (_: Exception) {
+                      null
+                  }
+              }
+
+              // ---------- запуск: снимок экрана -> выделение + панель ----------
+
+              fun showPanel() = startCapture()
+
+              fun showPanelFromShade() {
+                  closeShade()
+                  handler.postDelayed({ startCapture() }, 550)
+              }
+
+              @Suppress("DEPRECATION")
+              private fun closeShade() {
+                  try {
+                      if (Build.VERSION.SDK_INT >= 31) {
+                          performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+                      } else {
+                          sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS))
+                      }
+                  } catch (_: Exception) {
+                  }
+              }
+
+              fun startCapture() {
+                  if (panelRoot != null || capturing || !::wm.isInitialized) return
+                  capturing = true
+                  if (Build.VERSION.SDK_INT >= 30) {
+                      try {
+                          takeScreenshot(
+                              Display.DEFAULT_DISPLAY,
+                              mainExecutor,
+                              object : AccessibilityService.TakeScreenshotCallback {
+                                  override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                                      var bmp: Bitmap? = null
+                                      try {
+                                          bmp = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
+                                              ?.copy(Bitmap.Config.ARGB_8888, false)
+                                      } catch (_: Exception) {
+                                      }
+                                      try { result.hardwareBuffer.close() } catch (_: Exception) {}
+                                      showOverlay(bmp)
+                                  }
+
+                                  override fun onFailure(errorCode: Int) {
+                                      showOverlay(null)
+                                  }
+                              }
+                          )
+                          return
+                      } catch (_: Exception) {
+                      }
+                  }
+                  showOverlay(null)
+              }
+
+              private fun showOverlay(bmp: Bitmap?) {
+                  capturing = false
+                  if (panelRoot != null || !::wm.isInitialized) return
+                  cropBmp = null
+                  if (bmp != null) {
+                      addSelection(bmp)
+                  } else {
+                      Toast.makeText(
+                          this,
+                          if (Build.VERSION.SDK_INT < 30) "Выбор области работает на Android 11+. Доступен текстовый поиск."
+                          else "Не удалось сделать снимок экрана. Доступен текстовый поиск.",
+                          Toast.LENGTH_LONG
+                      ).show()
+                  }
+                  addPanel(bmp != null)
+              }
+
+              private fun addSelection(bmp: Bitmap) {
+                  val v = SelectionView(
+                      this, bmp,
+                      onCropped = { onCropped(it) },
+                      onStart = { onSelectionStart() },
+                      onTap = { closePanel() }
+                  )
+                  val lp = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.MATCH_PARENT,
+                      WindowManager.LayoutParams.MATCH_PARENT,
+                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  if (Build.VERSION.SDK_INT >= 28) {
+                      lp.layoutInDisplayCutoutMode =
+                          WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                  }
+                  try {
+                      wm.addView(v, lp)
+                      selView = v
+                      v.alpha = 0f
+                      v.animate().alpha(1f).setDuration(180).start()
+                  } catch (_: Exception) {
+                  }
+              }
+
+              private fun onSelectionStart() {
+                  cropRow?.visibility = View.GONE
+                  hintView?.visibility = View.VISIBLE
+              }
+
+              private fun onCropped(b: Bitmap) {
+                  cropBmp = b
+                  thumbView?.setImageBitmap(b)
+                  cropRow?.visibility = View.VISIBLE
+                  hintView?.visibility = View.GONE
+              }
+
+              // ---------- нижняя панель ----------
+
+              private fun icon(res: Int, tint: Int, click: () -> Unit): ImageView =
+                  ImageView(this).apply {
+                      setImageResource(res)
+                      setColorFilter(tint)
+                      setPadding(dp(12), dp(12), dp(12), dp(12))
+                      setOnClickListener { click() }
+                  }
+
+              private fun chip(t: String, click: () -> Unit): TextView =
+                  TextView(this).apply {
+                      text = t
+                      textSize = 14f
+                      setTextColor(0xFF4285F4.toInt())
+                      setPadding(dp(14), dp(8), dp(14), dp(8))
+                      background = GradientDrawable().apply {
+                          setColor(0x1A4285F4)
+                          cornerRadius = dp(18).toFloat()
+                      }
+                      setOnClickListener { click() }
+                  }
+
+              private fun addPanel(hasShot: Boolean) {
+                  val night = when (Prefs.int(this, Prefs.THEME)) {
+                      1 -> false
+                      2 -> true
+                      else -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                          Configuration.UI_MODE_NIGHT_YES
+                  }
+                  val bgColor = if (night) 0xFF303134.toInt() else 0xFFFFFFFF.toInt()
+                  val fgColor = if (night) 0xFFE8EAED.toInt() else 0xFF202124.toInt()
+                  val hintColor = if (night) 0xFF9AA0A6.toInt() else 0xFF5F6368.toInt()
+
+                  val root = object : FrameLayout(this) {
+                      override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                          if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
+                              closePanel()
+                              return true
+                          }
+                          return super.dispatchKeyEvent(event)
+                      }
+                  }
+                  if (!hasShot) {
+                      // без снимка тап вне панели ловим через ACTION_OUTSIDE
+                      root.setOnTouchListener { _, ev ->
+                          if (ev.action == MotionEvent.ACTION_OUTSIDE) {
+                              closePanel()
+                              true
+                          } else false
+                      }
+                  }
+
+                  val opacity = Prefs.int(this, Prefs.OPACITY)
+                  val card = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(dp(8), dp(6), dp(6), dp(6))
+                      background = GradientDrawable().apply {
+                          setColor(bgColor)
+                          cornerRadius = dp(28).toFloat()
+                          alpha = opacity * 255 / 100
+                      }
+                      elevation = dp(8).toFloat()
+                      isClickable = true
+                  }
+
+                  // подсказка
+                  val hint = TextView(this).apply {
+                      text = "Обведите объект на экране пальцем"
+                      textSize = 13f
+                      setTextColor(hintColor)
+                      gravity = Gravity.CENTER
+                      setPadding(0, dp(6), 0, dp(2))
+                      visibility = if (hasShot) View.VISIBLE else View.GONE
+                  }
+                  hintView = hint
+
+                  // выбранный фрагмент + действия
+                  val thumb = ImageView(this).apply {
+                      scaleType = ImageView.ScaleType.CENTER_CROP
+                      outlineProvider = object : ViewOutlineProvider() {
+                          override fun getOutline(v: View, o: Outline) {
+                              o.setRoundRect(0, 0, v.width, v.height, dp(12).toFloat())
+                          }
+                      }
+                      clipToOutline = true
+                  }
+                  thumbView = thumb
+                  val row = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(dp(8), dp(6), dp(8), dp(6))
+                      visibility = View.GONE
+                  }
+                  row.addView(thumb, LinearLayout.LayoutParams(dp(56), dp(56)))
+                  row.addView(chip("Google Lens") { searchImage(false) },
+                      LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10) })
+                  row.addView(chip("В браузере") { searchImage(true) },
+                      LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+                  cropRow = row
+
+                  // строка ввода
+                  val bar = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                      setPadding(dp(10), 0, 0, 0)
+                  }
+                  val logo = GoogleLogoView(this)
+                  val edit = EditText(this).apply {
+                      background = null
+                      hint = "Поиск в Google"
+                      inputType = InputType.TYPE_CLASS_TEXT
+                      isSingleLine = true
+                      imeOptions = EditorInfo.IME_ACTION_SEARCH
+                      textSize = 16f
+                      setTextColor(fgColor)
+                      setHintTextColor(hintColor)
+                      setOnEditorActionListener { v, actionId, ev ->
+                          if (actionId == EditorInfo.IME_ACTION_SEARCH ||
+                              (ev != null && ev.keyCode == KeyEvent.KEYCODE_ENTER)
+                          ) {
+                              search(v.text.toString())
+                              true
+                          } else false
+                      }
+                  }
+                  val mic = icon(R.drawable.ic_mic, 0xFF4285F4.toInt()) { startVoice() }
+                  val go = icon(R.drawable.ic_search, 0xFF4285F4.toInt()) { search(edit.text.toString()) }
+                  bar.addView(logo, LinearLayout.LayoutParams(dp(24), dp(24)))
+                  bar.addView(edit, LinearLayout.LayoutParams(0, dp(52), 1f).apply { leftMargin = dp(12) })
+                  bar.addView(mic, LinearLayout.LayoutParams(dp(48), dp(48)))
+                  bar.addView(go, LinearLayout.LayoutParams(dp(48), dp(48)))
+
+                  card.addView(hint, LinearLayout.LayoutParams(-1, -2))
+                  card.addView(row, LinearLayout.LayoutParams(-1, -2))
+                  card.addView(bar, LinearLayout.LayoutParams(-1, -2))
+                  root.addView(card, FrameLayout.LayoutParams(-1, -2))
+                  panelCard = card
+
+                  val dm = resources.displayMetrics
+                  var flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                      WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                  if (!hasShot) flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+                  val lp = WindowManager.LayoutParams(
+                      dm.widthPixels * Prefs.int(this, Prefs.WIDTH) / 100,
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                      flags,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                  lp.y = dp(40)
+                  lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                      (if (hasShot) WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+                      else WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+
+                  try {
+                      wm.addView(root, lp)
+                  } catch (_: Exception) {
+                      selView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
+                      selView = null
+                      return
+                  }
+                  panelRoot = root
+
+                  // анимация появления снизу
+                  card.alpha = 0f
+                  card.translationY = dp(56).toFloat()
+                  card.animate().alpha(1f).translationY(0f)
+                      .setDuration(280).setInterpolator(DecelerateInterpolator(1.8f)).start()
+
+                  if (!hasShot) {
+                      edit.postDelayed({
+                          edit.requestFocus()
+                          (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
+                              .showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
+                      }, 250)
+                  }
+              }
+
+              fun closePanel() {
+                  val r = panelRoot
+                  val s = selView
+                  val card = panelCard
+                  panelRoot = null
+                  selView = null
+                  panelCard = null
+                  hintView = null
+                  cropRow = null
+                  thumbView = null
+                  cropBmp = null
+                  if (r != null) {
+                      try {
+                          (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
+                              .hideSoftInputFromWindow(r.windowToken, 0)
+                      } catch (_: Exception) {
+                      }
+                      card?.animate()?.alpha(0f)?.translationY(dp(40).toFloat())?.setDuration(150)
+                          ?.withEndAction { try { wm.removeView(r) } catch (_: Exception) {} }
+                          ?.start() ?: try { wm.removeView(r) } catch (_: Exception) {}
+                  }
+                  if (s != null) {
+                      s.animate().alpha(0f).setDuration(150)
+                          .withEndAction { try { wm.removeView(s) } catch (_: Exception) {} }.start()
+                  }
+              }
+
+              // ---------- действия ----------
+
+              private fun startVoice() {
+                  closePanel()
+                  startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+              }
+
+              fun search(query: String) {
+                  val q = query.trim()
+                  if (q.isEmpty()) {
+                      Toast.makeText(this, "Введите запрос", Toast.LENGTH_SHORT).show()
+                      return
+                  }
+                  closePanel()
+                  openUrl("https://www.google.com/search?q=" + Uri.encode(q))
+              }
+
+              private fun openUrl(url: String) {
+                  try {
+                      startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
